@@ -4,5 +4,7 @@ dist
 outputs
 work
 .DS_Store
+.env*
+!.env.example
 
 .vercel
