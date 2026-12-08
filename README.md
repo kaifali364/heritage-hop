@@ -4,7 +4,7 @@ A map-first heritage explorer for Madhya Pradesh and the whole of India. The Ind
 
 ## Live site
 
-https://heritage-hope-site.vercel.app
+https://heritage-hop.vercel.app
 
 ## Source code
 
