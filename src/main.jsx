@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import L from 'leaflet';
-import { loadDistricts } from 'vardhan-maps/data';
+import { loadDistricts, states } from 'vardhan-maps/data';
+import { indiaPlaces } from './indiaPlaces';
 import {
   ArrowDownUp, ArrowRight, Bookmark, Check, ChevronDown, CircleHelp, Compass,
   Crosshair, ExternalLink, LocateFixed, Map as MapIcon, MapPin, Menu, Navigation, Pause,
@@ -55,7 +56,9 @@ const places = [
   {name:'Raneh Falls', district:'Chhatarpur', category:'Natural heritage', lat:24.925, lng:79.621, era:'Natural landmark', note:'A dramatic canyon cut through multicoloured granite.', accent:'water', icon:'≈'},
 ];
 
-const categories = ['All categories', 'Fort', 'Temple', 'Cave', 'Palace', 'Museum', 'Mosque', 'Natural heritage', 'Sacred landscape'];
+const allPlaces = [...places.map((place) => ({ ...place, state: 'Madhya Pradesh' })), ...indiaPlaces];
+const stateNames = states.features.map((feature) => feature.properties.name).sort((a, b) => a.localeCompare(b));
+const categories = ['All categories', 'Fort', 'Temple', 'Cave', 'Palace', 'Museum', 'Mosque', 'Church', 'Buddhist site', 'Jain site', 'Sacred site', 'Natural heritage', 'Sacred landscape', 'Archaeological site', 'Memorial', 'Architecture', 'Monument', 'Heritage town'];
 const fallbackDistricts = ['Agar Malwa','Alirajpur','Anuppur','Ashoknagar','Balaghat','Barwani','Betul','Bhind','Bhopal','Burhanpur','Chhatarpur','Chhindwara','Damoh','Datia','Dewas','Dhar','Dindori','Guna','Gwalior','Harda','Indore','Jabalpur','Jhabua','Katni','Khandwa','Khargone','Mandla','Mandsaur','Morena','Narmadapuram','Narsinghpur','Neemuch','Niwari','Panna','Raisen','Rajgarh','Ratlam','Rewa','Sagar','Satna','Sehore','Seoni','Shahdol','Shajapur','Sheopur','Shivpuri','Sidhi','Singrauli','Tikamgarh','Ujjain','Umaria','Vidisha','Maihar','Mauganj','Pandhurna'];
 
 function distanceKm(origin, destination) {
@@ -68,7 +71,7 @@ function distanceKm(origin, destination) {
 }
 
 function mapsPlaceUrl(place) {
-  const query = `${place.name}, ${place.district}, Madhya Pradesh, India`;
+  const query = `${place.name}, ${place.district}, ${place.state || 'Madhya Pradesh'}, India`;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
@@ -91,6 +94,8 @@ function App() {
   const utteranceRef = useRef(null);
   const locationLayerRef = useRef(null);
   const layerRef = useRef(null);
+  const stateLayerRef = useRef(null);
+  const viewRef = useRef('India');
   const markerRef = useRef(null);
   const markerByPlace = useRef(new Map());
   const mapContainer = useRef(null);
@@ -109,20 +114,22 @@ function App() {
   const [tourActive, setTourActive] = useState(false);
   const [sitePhoto, setSitePhoto] = useState(null);
   const [photoStatus, setPhotoStatus] = useState('idle');
-  const [view, setView] = useState('Madhya Pradesh');
+  const [view, setView] = useState('India');
   const [saved, setSaved] = useState([]);
   const [openMenu, setOpenMenu] = useState(null);
   const [mobilePanel, setMobilePanel] = useState(false);
 
-  const filtered = useMemo(() => places.filter((place) => {
-    const matchesQuery = `${place.name} ${place.district} ${place.category} ${place.note}`.toLowerCase().includes(query.toLowerCase().trim());
+  const filtered = useMemo(() => allPlaces.filter((place) => {
+    const matchesQuery = `${place.name} ${place.district} ${place.state} ${place.category} ${place.note}`.toLowerCase().includes(query.toLowerCase().trim());
     const matchesCategory = category === 'All categories' || place.category === category || (category === 'Temple' && place.category === 'Jain site');
-    const matchesDistrict = district === 'All districts' || place.district === district;
-    return matchesQuery && matchesCategory && matchesDistrict;
-  }), [query, category, district]);
+    const matchesRegion = view === 'India'
+      ? (district === 'All districts' || place.state === district)
+      : (place.state === 'Madhya Pradesh' && (district === 'All districts' || place.district === district));
+    return matchesQuery && matchesCategory && matchesRegion;
+  }), [query, category, district, view]);
 
   useEffect(() => {
-    const map = L.map(mapContainer.current, { zoomControl: false, scrollWheelZoom: true, preferCanvas: true }).setView([23.55, 78.55], 6.35);
+    const map = L.map(mapContainer.current, { zoomControl: false, scrollWheelZoom: true, preferCanvas: true }).setView([22.7, 79.4], 4.45);
     mapRef.current = map;
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -130,6 +137,14 @@ function App() {
     }).addTo(map);
     markerRef.current = L.layerGroup().addTo(map);
     locationLayerRef.current = L.layerGroup().addTo(map);
+    stateLayerRef.current = L.geoJSON(states, {
+      style: () => ({ color: '#68765f', weight: 1.25, opacity: 0.82, fillColor: '#dce6d3', fillOpacity: 0.08 }),
+      onEachFeature(feature, layer) {
+        const name = feature.properties.name;
+        layer.bindTooltip(name, { sticky: true, className: 'district-tooltip', direction: 'center' });
+        layer.on('click', () => { setView('India'); setDistrict(name); setSelected(null); setOpenMenu(null); });
+      },
+    });
 
     loadDistricts('Madhya Pradesh', { resolution: 'high' })
       .then((geojson) => {
@@ -148,11 +163,10 @@ function App() {
             layer.bindTooltip(name, { sticky: true, className: 'district-tooltip', direction: 'center' });
             layer.on('click', () => { setDistrict(name); setOpenMenu(null); });
           },
-        }).addTo(map);
-        map.fitBounds(layerRef.current.getBounds().pad(0.1), {
-          paddingTopLeft: [420, 90],
-          paddingBottomRight: [95, 48],
-          maxZoom: 7.1,
+        });
+        if (viewRef.current === 'Madhya Pradesh') layerRef.current.addTo(map);
+        if (viewRef.current === 'Madhya Pradesh') map.fitBounds(layerRef.current.getBounds().pad(0.1), {
+          paddingTopLeft: [420, 90], paddingBottomRight: [95, 48], maxZoom: 7.1,
         });
       })
       .catch(() => setGeoError(true));
@@ -227,19 +241,32 @@ function App() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    viewRef.current = view;
     if (view === 'India') {
-      setDistrict('All districts');
-      setSelected(null);
-      map.flyTo([22.7, 79.4], 4.45, { duration: 0.8 });
+      if (selected) {
+        if (layerRef.current && map.hasLayer(layerRef.current)) map.removeLayer(layerRef.current);
+        if (stateLayerRef.current && !map.hasLayer(stateLayerRef.current)) stateLayerRef.current.addTo(map);
+        map.flyTo([selected.lat, selected.lng], 9, { duration: 0.75 });
+        return;
+      }
+      if (layerRef.current && map.hasLayer(layerRef.current)) map.removeLayer(layerRef.current);
+      if (stateLayerRef.current && !map.hasLayer(stateLayerRef.current)) stateLayerRef.current.addTo(map);
+      const stateLayers = stateLayerRef.current?.getLayers() || [];
+      const selectedStateLayer = district !== 'All districts' && stateLayers.find((featureLayer) => featureLayer.feature.properties.name === district);
+      const countryBounds = selectedStateLayer?.getBounds() || stateLayerRef.current?.getBounds();
+      if (countryBounds?.isValid()) map.flyToBounds(countryBounds.pad(selectedStateLayer ? 0.15 : 0.04), { duration: 0.8, paddingTopLeft: [420, 90], paddingBottomRight: [90, 45], maxZoom: selectedStateLayer ? 7 : 5.2 });
+      else map.flyTo([22.7, 79.4], 4.45, { duration: 0.8 });
       return;
     }
+    if (stateLayerRef.current && map.hasLayer(stateLayerRef.current)) map.removeLayer(stateLayerRef.current);
+    if (layerRef.current && !map.hasLayer(layerRef.current)) layerRef.current.addTo(map);
     if (selected) {
       map.flyTo([selected.lat, selected.lng], 10, { duration: 0.75 });
     } else if (district !== 'All districts' && layerRef.current) {
       const match = layerRef.current.getLayers().find((featureLayer) => featureLayer.feature.properties.district === district);
       if (match) map.flyToBounds(match.getBounds().pad(0.9), { duration: 0.7, maxZoom: 9 });
       else {
-        const place = places.find((candidate) => candidate.district === district);
+        const place = allPlaces.find((candidate) => candidate.district === district && candidate.state === 'Madhya Pradesh');
         if (place) map.flyTo([place.lat, place.lng], 8, { duration: 0.7 });
       }
     } else if (view === 'Madhya Pradesh' && layerRef.current) {
@@ -251,14 +278,15 @@ function App() {
 
   const goToPlace = (place) => {
     setSelected(place);
-    setView('Madhya Pradesh');
+    setView(place.state === 'Madhya Pradesh' ? 'Madhya Pradesh' : 'India');
+    setDistrict(place.state === 'Madhya Pradesh' ? place.district : place.state);
     mapRef.current?.flyTo([place.lat, place.lng], 10, { duration: 0.75 });
     setMobilePanel(false);
   };
 
   const toggleSave = (name) => setSaved((old) => old.includes(name) ? old.filter((item) => item !== name) : [...old, name]);
 
-  const getNearbyStops = (origin) => places
+  const getNearbyStops = (origin) => allPlaces
     .map((place) => ({ ...place, distance: distanceKm(origin, place) }))
     .sort((left, right) => left.distance - right.distance)
     .slice(0, 5);
@@ -295,7 +323,8 @@ function App() {
       if (startTour && stops.length) {
         setTourActive(true);
         setSelected(stops[0]);
-        setView('Madhya Pradesh');
+        setView(stops[0].state === 'Madhya Pradesh' ? 'Madhya Pradesh' : 'India');
+        setDistrict(stops[0].state === 'Madhya Pradesh' ? stops[0].district : stops[0].state);
         mapRef.current?.flyTo([stops[0].lat, stops[0].lng], 9, { duration: 0.8 });
       }
       if (!startTour) mapRef.current?.flyTo([origin.latitude, origin.longitude], 8, { duration: 0.8 });
@@ -315,6 +344,8 @@ function App() {
       setTourActive(true);
       if (stops[0]) {
         setSelected(stops[0]);
+        setView(stops[0].state === 'Madhya Pradesh' ? 'Madhya Pradesh' : 'India');
+        setDistrict(stops[0].state === 'Madhya Pradesh' ? stops[0].district : stops[0].state);
         mapRef.current?.flyTo([stops[0].lat, stops[0].lng], 9, { duration: 0.8 });
       }
       return;
@@ -331,6 +362,8 @@ function App() {
     const nextIndex = tourIndex + 1;
     setTourIndex(nextIndex);
     setSelected(tourStops[nextIndex]);
+    setView(tourStops[nextIndex].state === 'Madhya Pradesh' ? 'Madhya Pradesh' : 'India');
+    setDistrict(tourStops[nextIndex].state === 'Madhya Pradesh' ? tourStops[nextIndex].district : tourStops[nextIndex].state);
     mapRef.current?.flyTo([tourStops[nextIndex].lat, tourStops[nextIndex].lng], 9, { duration: 0.8 });
   };
 
@@ -365,7 +398,7 @@ function App() {
     utteranceRef.current = null;
     player.cancel();
     const narration = new SpeechSynthesisUtterance(
-      `${place.name}. ${place.category} in ${place.district} district, Madhya Pradesh. ${place.note} This site is associated with ${place.era}. Before travelling, check current opening and access information.`,
+      `${place.name}. ${place.category} in ${place.district}, ${place.state || 'Madhya Pradesh'}, India. ${place.note} This site is associated with ${place.era}. Before travelling, check current opening and access information.`,
     );
     narration.lang = 'en-IN';
     narration.rate = 0.92;
@@ -395,22 +428,22 @@ function App() {
 
   return <main className="app-shell">
     <header className="topbar">
-      <a className="brand" href="#" aria-label="Heritage Hope home" onClick={(event) => { event.preventDefault(); setView('Madhya Pradesh'); setDistrict('All districts'); setSelected(null); }}>
+      <a className="brand" href="#" aria-label="Heritage Hop home" onClick={(event) => { event.preventDefault(); setView('India'); setDistrict('All districts'); setSelected(null); }}>
         <span className="brand-mark"><MapIcon size={18} strokeWidth={1.7}/><i /></span>
-        <span className="brand-copy"><strong>HERITAGE HOPE</strong><span>MADE FOR THE CURIOUS</span></span>
+        <span className="brand-copy"><strong>HERITAGE HOP</strong><span>MADE FOR THE CURIOUS</span></span>
       </a>
-      <div className="topbar-center"><span className="live-dot" /> FIELD GUIDE <span className="topbar-divider">/</span> MADHYA PRADESH</div>
-      <div className="topbar-actions"><button className="top-link" onClick={() => { setCategory('All categories'); setDistrict('All districts'); setQuery(''); setView('Madhya Pradesh'); }}>Explore</button><button className="icon-button help-button" title="About this map" onClick={() => setOpenMenu(openMenu === 'about' ? null : 'about')}><CircleHelp size={18}/></button><button className="menu-button" aria-label="Open places" onClick={() => setMobilePanel(!mobilePanel)}><Menu size={18}/></button></div>
+      <div className="topbar-center"><span className="live-dot" /> FIELD GUIDE <span className="topbar-divider">/</span> {view === 'India' ? 'INDIA' : 'MADHYA PRADESH'}</div>
+      <div className="topbar-actions"><button className="top-link" onClick={() => { setCategory('All categories'); setDistrict('All districts'); setQuery(''); setSelected(null); setView('India'); }}>Explore</button><button className="icon-button help-button" title="About this map" onClick={() => setOpenMenu(openMenu === 'about' ? null : 'about')}><CircleHelp size={18}/></button><button className="menu-button" aria-label="Open places" onClick={() => setMobilePanel(!mobilePanel)}><Menu size={18}/></button></div>
     </header>
 
     <section className="map-stage">
       <div ref={mapContainer} className="map-canvas" aria-label="Interactive map of heritage places in India and Madhya Pradesh" />
 
-      <div className="map-heading"><div className="overline"><span>22°58′ N&nbsp; · &nbsp;78°39′ E</span><span className="heading-rule"/><span>HEART OF INDIA</span></div><h1>Stories carved<br/>into <em>the land.</em></h1><p>Explore the living heritage of Madhya Pradesh,<br/>one remarkable place at a time.</p></div>
+      <div className="map-heading"><div className="overline"><span>{view === 'India' ? 'INCREDIBLE INDIA' : '22°58′ N · 78°39′ E'}</span><span className="heading-rule"/><span>{view === 'India' ? '36 STATES & UTs' : 'HEART OF INDIA'}</span></div><h1>Stories carved<br/>into <em>the land.</em></h1><p>{view === 'India' ? 'Explore remarkable heritage across every state and union territory.' : 'Explore the living heritage of Madhya Pradesh, one remarkable place at a time.'}</p></div>
 
       <div className="view-switcher" aria-label="Map view">
-        <button className={view === 'India' ? 'active' : ''} onClick={() => setView('India')}><span>01</span> INDIA</button>
-        <button className={view === 'Madhya Pradesh' ? 'active' : ''} onClick={() => { setView('Madhya Pradesh'); setDistrict('All districts'); }}><span>02</span> MADHYA PRADESH</button>
+        <button className={view === 'India' ? 'active' : ''} onClick={() => { setSelected(null); setDistrict('All districts'); setView('India'); }}><span>01</span> INDIA</button>
+        <button className={view === 'Madhya Pradesh' ? 'active' : ''} onClick={() => { setSelected(null); setView('Madhya Pradesh'); setDistrict('All districts'); }}><span>02</span> MADHYA PRADESH</button>
       </div>
 
       <aside className={`explorer-panel ${mobilePanel ? 'mobile-open' : ''}`}>
@@ -418,7 +451,7 @@ function App() {
         <label className="search-box"><Search size={17}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a place, story, or district"/><kbd>⌘ K</kbd></label>
         <div className="filter-row">
           <div className="select-wrap"><button className="filter-select" onClick={() => setOpenMenu(openMenu === 'category' ? null : 'category')}><SlidersHorizontal size={14}/><span>{category}</span><ChevronDown size={15}/></button>{openMenu === 'category' && <div className="dropdown">{categories.map((item) => <button key={item} className={item === category ? 'chosen' : ''} onClick={() => { setCategory(item); setOpenMenu(null); }}><span>{item}</span>{item === category && <Check size={14}/>}</button>)}</div>}</div>
-          <div className="select-wrap"><button className="filter-select" onClick={() => setOpenMenu(openMenu === 'district' ? null : 'district')}><MapPin size={14}/><span>{district}</span><ChevronDown size={15}/></button>{openMenu === 'district' && <div className="dropdown district-dropdown"><button className={district === 'All districts' ? 'chosen' : ''} onClick={() => { setDistrict('All districts'); setView('Madhya Pradesh'); setOpenMenu(null); }}>All districts <span className="count-pill">MP</span></button>{districts.map((item) => <button key={item} className={item === district ? 'chosen' : ''} onClick={() => { setDistrict(item); setView('Madhya Pradesh'); setOpenMenu(null); }}><span>{item}</span>{item === district && <Check size={14}/>}</button>)}</div>}</div>
+          <div className="select-wrap"><button className="filter-select" onClick={() => setOpenMenu(openMenu === 'district' ? null : 'district')}><MapPin size={14}/><span>{district === 'All districts' ? (view === 'India' ? 'All states & UTs' : 'All districts') : district}</span><ChevronDown size={15}/></button>{openMenu === 'district' && <div className="dropdown district-dropdown"><button className={district === 'All districts' ? 'chosen' : ''} onClick={() => { setSelected(null); setDistrict('All districts'); setView(view); setOpenMenu(null); }}>{view === 'India' ? 'All states & UTs' : 'All districts'} <span className="count-pill">{view === 'India' ? 'IN' : 'MP'}</span></button>{(view === 'India' ? stateNames : districts).map((item) => <button key={item} className={item === district ? 'chosen' : ''} onClick={() => { setSelected(null); setDistrict(item); setView(view === 'India' ? 'India' : 'Madhya Pradesh'); setOpenMenu(null); }}><span>{item}</span>{item === district && <Check size={14}/>}</button>)}</div>}</div>
         </div>
 
         <section className={`tour-card ${tourActive ? 'tour-active' : ''}`} aria-label="GPS guided tour">
@@ -426,7 +459,7 @@ function App() {
           {tourActive && tourStops[tourIndex] ? <>
             <div className="tour-progress"><div className="tour-stop-count">STOP {String(tourIndex + 1).padStart(2, '0')} <span>/ {String(tourStops.length).padStart(2, '0')}</span></div><button className="tour-refresh" onClick={() => requestLocation(false)}><LocateFixed size={13}/> Update GPS</button></div>
             <div className="tour-stop-name">{tourStops[tourIndex].name}</div>
-            <div className="tour-stop-meta">{tourStops[tourIndex].district} district <b>·</b> {formatDistance(tourStops[tourIndex].distance)} from you</div>
+            <div className="tour-stop-meta">{tourStops[tourIndex].district}, {tourStops[tourIndex].state} <b>·</b> {formatDistance(tourStops[tourIndex].distance)} from you</div>
             <div className="tour-actions"><button className="tour-next" onClick={advanceTour}>{tourIndex === tourStops.length - 1 ? 'Finish tour' : 'Next stop'} <ArrowRight size={14}/></button><a className="tour-directions" href={mapsDirectionsUrl(tourStops[tourIndex], userLocation)} target="_blank" rel="noreferrer" title="Opens Google Maps with your location and this stop"><Navigation size={13}/> Directions</a></div>
           </> : locationStatus === 'locating' ? <div className="tour-message">Finding your location to plan nearby stops…</div>
             : locationStatus === 'error' ? <><div className="tour-message tour-error">{locationError}</div><button className="tour-start" onClick={startNearbyTour}><LocateFixed size={14}/> Try GPS again</button></>
@@ -436,17 +469,17 @@ function App() {
         <div className="results-heading"><div><span className="overline">THE LAY OF THE LAND</span><h2>{district === 'All districts' ? 'Places worth the journey' : district}</h2></div><span className="result-count">{filtered.length.toString().padStart(2,'0')} PLACES</span></div>
         <div className="results-list">
           {filtered.length ? filtered.map((place, index) => <button key={place.name} className={`place-card ${selected?.name === place.name ? 'is-selected' : ''}`} onClick={() => goToPlace(place)}>
-            <span className={`place-symbol ${place.accent}`}>{place.icon}</span><span className="place-copy"><span className="place-meta">{place.category.toUpperCase()} <b>·</b> {place.district.toUpperCase()}</span><strong>{place.name}</strong><span className="place-era">{place.era}</span></span><span className="card-arrow"><ArrowRight size={16}/></span>
+            <span className={`place-symbol ${place.accent}`}>{place.icon}</span><span className="place-copy"><span className="place-meta">{place.category.toUpperCase()} <b>·</b> {view === 'India' ? place.state.toUpperCase() : place.district.toUpperCase()}</span><strong>{place.name}</strong><span className="place-era">{place.era}</span></span><span className="card-arrow"><ArrowRight size={16}/></span>
           </button>) : <div className="empty-state"><span>⌕</span><strong>No places found</strong><p>Try another search or clear a filter to discover somewhere new.</p><button onClick={() => { setQuery(''); setCategory('All categories'); setDistrict('All districts'); }}>Reset filters <ArrowRight size={14}/></button></div>}
         </div>
         <div className="panel-footer"><span><Sparkles size={14}/> A LITTLE WONDER, EVERYWHERE</span><span>01 — {filtered.length.toString().padStart(2,'0')}</span></div>
       </aside>
 
-      <div className="map-tools"><div className="zoom-tools"><button aria-label="Zoom in" onClick={() => mapRef.current?.zoomIn()}><ZoomIn size={17}/></button><button aria-label="Zoom out" onClick={() => mapRef.current?.zoomOut()}><span className="zoom-out">−</span></button></div><button className="locate-button" aria-label="Show Madhya Pradesh" onClick={() => {setView('Madhya Pradesh');setDistrict('All districts')}}><Crosshair size={17}/></button></div>
+      <div className="map-tools"><div className="zoom-tools"><button aria-label="Zoom in" onClick={() => mapRef.current?.zoomIn()}><ZoomIn size={17}/></button><button aria-label="Zoom out" onClick={() => mapRef.current?.zoomOut()}><span className="zoom-out">−</span></button></div><button className="locate-button" aria-label={view === 'India' ? 'Show India' : 'Show Madhya Pradesh'} onClick={() => {setSelected(null);setDistrict('All districts');if(view === 'India') mapRef.current?.flyTo([22.7,79.4],4.45);else if(layerRef.current) mapRef.current?.fitBounds(layerRef.current.getBounds().pad(0.1),{paddingTopLeft:[420,90],paddingBottomRight:[95,48],maxZoom:7.1})}}><Crosshair size={17}/></button></div>
 
-      {selected && <div className="place-popover"><button className="popover-close" onClick={() => setSelected(null)} aria-label="Close details"><X size={15}/></button><div className="popover-image">{sitePhoto ? <img className="monument-photo" src={sitePhoto.url} alt={"Photo of " + selected.name} onError={() => { setSitePhoto(null); setPhotoStatus('unavailable'); }} /> : <div className="photo-placeholder"><span>{photoStatus === 'loading' ? 'FINDING A PHOTO ON COMMONS' : photoStatus === 'unavailable' ? 'NO PHOTO FOUND' : ''}</span></div>}<div className="popover-coordinate">{selected.lat.toFixed(3)}° N &nbsp; / &nbsp; {selected.lng.toFixed(3)}° E</div><span className={`popover-icon ${selected.accent}`}>{selected.icon}</span><span className="image-label">FIELD NOTE &nbsp; 0{Math.max(1, places.findIndex((place) => place.name === selected.name) + 1)}</span></div><div className="popover-content"><div className="overline">{selected.category.toUpperCase()} &nbsp; · &nbsp; {selected.district.toUpperCase()}</div><h3>{selected.name}</h3><p>{selected.note}</p>{photoStatus === 'loading' && <div className="photo-status">Finding a real site photo…</div>}{photoStatus === 'unavailable' && <a className="photo-status photo-search-link" href={`https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(selected.name + ' ' + selected.district)}&title=Special:MediaSearch&type=image`} target="_blank" rel="noreferrer">No image was found automatically · browse Commons photos <ExternalLink size={11}/></a>}{sitePhoto && <a className="photo-credit" href={sitePhoto.page} target="_blank" rel="noreferrer">PHOTO: {sitePhoto.artist || sitePhoto.title}{sitePhoto.license ? ' · ' + sitePhoto.license : ''} · WIKIMEDIA COMMONS</a>}<a className="google-place-link" href={mapsPlaceUrl(selected)} target="_blank" rel="noreferrer"><MapPin size={14}/> Open place in Google Maps <ExternalLink size={13}/></a>{userLocation && <p className="site-distance">{formatDistance(distanceKm(userLocation, selected))} from your current location</p>}<section className="audio-guide" aria-label={`Audio guide for ${selected.name}`}><div className="audio-guide-heading"><span><Volume2 size={14}/> AUDIO GUIDE</span><span>ENGLISH · INDIA</span></div><div className="audio-guide-controls"><button className="audio-play" onClick={() => playAudioGuide(selected)} aria-label={audioGuide?.place === selected.name && audioGuide.status === 'speaking' ? 'Pause audio guide' : audioGuide?.place === selected.name && audioGuide.status === 'paused' ? 'Resume audio guide' : `Play audio guide for ${selected.name}`}>{audioGuide?.place === selected.name && audioGuide.status === 'speaking' ? <><Pause size={14} fill="currentColor"/> Pause guide</> : audioGuide?.place === selected.name && audioGuide.status === 'paused' ? <><Play size={14} fill="currentColor"/> Resume guide</> : <><Play size={14} fill="currentColor"/> Listen to guide</>}</button>{audioGuide?.place === selected.name && audioGuide.status !== 'unavailable' && <button className="audio-stop" onClick={stopAudioGuide} aria-label="Stop audio guide"><Square size={12} fill="currentColor"/></button>}</div><p className="audio-status" aria-live="polite">{audioGuide?.place === selected.name ? ({ loading: 'Preparing narration…', speaking: 'Now playing', paused: 'Narration paused', error: 'Audio could not be played. Try again.', unavailable: 'Audio guidance is not supported in this browser.' }[audioGuide.status] || 'Spoken site introduction') : 'Short spoken site introduction'}</p></section><div className="popover-bottom"><span><Compass size={14}/> {selected.era}</span><button onClick={() => toggleSave(selected.name)} className={saved.includes(selected.name) ? 'saved' : ''}><Bookmark size={15} fill={saved.includes(selected.name) ? 'currentColor' : 'none'}/>{saved.includes(selected.name) ? 'SAVED' : 'SAVE PLACE'}</button></div></div></div>}
+      {selected && <div className="place-popover"><button className="popover-close" onClick={() => setSelected(null)} aria-label="Close details"><X size={15}/></button><div className="popover-image">{sitePhoto ? <img className="monument-photo" src={sitePhoto.url} alt={"Photo of " + selected.name} onError={() => { setSitePhoto(null); setPhotoStatus('unavailable'); }} /> : <div className="photo-placeholder"><span>{photoStatus === 'loading' ? 'FINDING A PHOTO ON COMMONS' : photoStatus === 'unavailable' ? 'NO PHOTO FOUND' : ''}</span></div>}<div className="popover-coordinate">{selected.lat.toFixed(3)}° N &nbsp; / &nbsp; {selected.lng.toFixed(3)}° E</div><span className={`popover-icon ${selected.accent}`}>{selected.icon}</span><span className="image-label">FIELD NOTE &nbsp; 0{Math.max(1, allPlaces.findIndex((place) => place.name === selected.name) + 1)}</span></div><div className="popover-content"><div className="overline">{selected.category.toUpperCase()} &nbsp; · &nbsp; {selected.district.toUpperCase()} · {selected.state.toUpperCase()}</div><h3>{selected.name}</h3><p>{selected.note}</p>{photoStatus === 'loading' && <div className="photo-status">Finding a real site photo…</div>}{photoStatus === 'unavailable' && <a className="photo-status photo-search-link" href={`https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(selected.name + ' ' + selected.district)}&title=Special:MediaSearch&type=image`} target="_blank" rel="noreferrer">No image was found automatically · browse Commons photos <ExternalLink size={11}/></a>}{sitePhoto && <a className="photo-credit" href={sitePhoto.page} target="_blank" rel="noreferrer">PHOTO: {sitePhoto.artist || sitePhoto.title}{sitePhoto.license ? ' · ' + sitePhoto.license : ''} · WIKIMEDIA COMMONS</a>}<a className="google-place-link" href={mapsPlaceUrl(selected)} target="_blank" rel="noreferrer"><MapPin size={14}/> Open place in Google Maps <ExternalLink size={13}/></a>{userLocation && <p className="site-distance">{formatDistance(distanceKm(userLocation, selected))} from your current location</p>}<section className="audio-guide" aria-label={`Audio guide for ${selected.name}`}><div className="audio-guide-heading"><span><Volume2 size={14}/> AUDIO GUIDE</span><span>ENGLISH · INDIA</span></div><div className="audio-guide-controls"><button className="audio-play" onClick={() => playAudioGuide(selected)} aria-label={audioGuide?.place === selected.name && audioGuide.status === 'speaking' ? 'Pause audio guide' : audioGuide?.place === selected.name && audioGuide.status === 'paused' ? 'Resume audio guide' : `Play audio guide for ${selected.name}`}>{audioGuide?.place === selected.name && audioGuide.status === 'speaking' ? <><Pause size={14} fill="currentColor"/> Pause guide</> : audioGuide?.place === selected.name && audioGuide.status === 'paused' ? <><Play size={14} fill="currentColor"/> Resume guide</> : <><Play size={14} fill="currentColor"/> Listen to guide</>}</button>{audioGuide?.place === selected.name && audioGuide.status !== 'unavailable' && <button className="audio-stop" onClick={stopAudioGuide} aria-label="Stop audio guide"><Square size={12} fill="currentColor"/></button>}</div><p className="audio-status" aria-live="polite">{audioGuide?.place === selected.name ? ({ loading: 'Preparing narration…', speaking: 'Now playing', paused: 'Narration paused', error: 'Audio could not be played. Try again.', unavailable: 'Audio guidance is not supported in this browser.' }[audioGuide.status] || 'Spoken site introduction') : 'Short spoken site introduction'}</p></section><div className="popover-bottom"><span><Compass size={14}/> {selected.era}</span><button onClick={() => toggleSave(selected.name)} className={saved.includes(selected.name) ? 'saved' : ''}><Bookmark size={15} fill={saved.includes(selected.name) ? 'currentColor' : 'none'}/>{saved.includes(selected.name) ? 'SAVED' : 'SAVE PLACE'}</button></div></div></div>}
 
-      <div className="map-caption"><span className="caption-mark">✳</span><span>DISCOVER <strong>55 DISTRICTS</strong><br/>AND A THOUSAND STORIES</span><ArrowDownUp size={15}/></div>
+      <div className="map-caption"><span className="caption-mark">✳</span><span>{view === 'India' ? <>DISCOVER <strong>{stateNames.length} STATES & UTs</strong></> : <>DISCOVER <strong>55 DISTRICTS</strong></>}<br/>AND {allPlaces.length} CURATED PLACES</span><ArrowDownUp size={15}/></div>
       {geoError && <div className="data-note">District boundaries could not be loaded. Check your connection to the public map data source.</div>}
       {openMenu === 'about' && <div className="about-card"><button className="popover-close" onClick={() => setOpenMenu(null)} aria-label="Close"><X size={15}/></button><span className="overline">A NOTE ON THE MAP</span><p>Place locations are curated guide pins. India’s base map and Madhya Pradesh district outlines use OpenStreetMap. Open boundary data is a best-effort reference and can lag newly notified administrative changes; use official Survey of India maps for survey or legal work.</p><span className="about-source">BOUNDARIES: VARDHAN MAPS · OPENSTREETMAP BASEMAP</span></div>}
     </section>
